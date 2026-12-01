@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="demo_factory_mode">工厂模式</string>
+    <string name="demo_factory_mode_desc">开 / 关</string>
+    <string name="demo_app_version_value">V%1$s</string>
     <string name="demo_health_actigraphy">体动记录</string>
     <string name="demo_actigraphy_sync">同步体动记录</string>
     <string name="demo_actigraphy_syncing">正在同步体动记录…</string>
@@ -31,6 +34,8 @@
     <string name="demo_device_size_value">%1$d号</string>
     <string name="demo_device_body_color_desc">获取或设置设备外观颜色</string>
     <string name="demo_vibration_switch">震动总开关</string>
+    <string name="demo_vibration_duration">单次震动时长</string>
+    <string name="demo_vibration_duration_range">100～1000 毫秒</string>
     <string name="demo_vibration_switch_desc">获取或设置设备震动总开关</string>
     <string name="demo_body_color_unset">未设置</string>
     <string name="demo_body_color_black">黑色</string>
@@ -171,4 +176,11 @@
     <string name="recording_realtime_stats">实时音频：%1$d包 · %2$d字节 · 序号%3$s</string>
     <string name="recording_mode_realtime">模式：实时录音</string>
     <string name="recording_mode_file">模式：普通录音</string>
+    <string name="demo_sensor_raw_rri">RRI原始数据</string>
+    <string name="demo_start_rri">启动RRI</string>
+    <string name="demo_stop_rri">停止RRI</string>
+    <string name="demo_get_rri_history">获取RRI历史</string>
+    <string name="demo_sensor_rri_started">RRI已启动</string>
+    <string name="demo_rri_history">RRI历史数据</string>
+    <string name="demo_rri_history_empty">设备中暂无RRI历史数据。</string>
 </resources>

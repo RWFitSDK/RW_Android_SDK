@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="demo_factory_mode">Factory mode</string>
+    <string name="demo_factory_mode_desc">On / Off</string>
+    <string name="demo_app_version_value">V%1$s</string>
     <string name="demo_health_actigraphy">Actigraphy</string>
     <string name="demo_actigraphy_sync">Sync actigraphy</string>
     <string name="demo_actigraphy_syncing">Syncing actigraphy…</string>
@@ -31,6 +34,8 @@
     <string name="demo_device_size_value">Size %1$d</string>
     <string name="demo_device_body_color_desc">Read or set the device body color</string>
     <string name="demo_vibration_switch">Vibration master switch</string>
+    <string name="demo_vibration_duration">Single vibration duration</string>
+    <string name="demo_vibration_duration_range">100–1000 ms</string>
     <string name="demo_vibration_switch_desc">Read or set the device vibration master switch</string>
     <string name="demo_body_color_unset">Not set</string>
     <string name="demo_body_color_black">Black</string>
@@ -197,6 +202,13 @@
     <string name="demo_timed_ppg">Scheduled PPG</string>
     <string name="demo_monitor_desc">Set monitoring switch and interval</string>
     <string name="demo_sensor_raw_ppg">PPG raw data</string>
+    <string name="demo_sensor_raw_rri">RRI raw data</string>
+    <string name="demo_start_rri">Start RRI</string>
+    <string name="demo_stop_rri">Stop RRI</string>
+    <string name="demo_get_rri_history">Get RRI history</string>
+    <string name="demo_sensor_rri_started">RRI started</string>
+    <string name="demo_rri_history">RRI history data</string>
+    <string name="demo_rri_history_empty">No RRI history data on the device.</string>
     <string name="demo_sensor_raw_ppg_desc">Start or stop collection, or retrieve history</string>
     <string name="demo_start_ppg">Start PPG</string>
     <string name="demo_stop_ppg">Stop PPG</string>

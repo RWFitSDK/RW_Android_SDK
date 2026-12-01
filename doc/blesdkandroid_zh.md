@@ -294,6 +294,7 @@ SupportMenuBean 属性定义:
 | isSupportDeviceBodyColor | 是否支持设备外观颜色设置与获取（3.2.1.36） |
 | isSupportVibrationSwitch | 是否支持震动总开关设置与获取（3.2.1.37） |
 | isSupportDeviceSize | 是否支持设备尺寸设置与获取（3.2.1.38） |
+| isSupportSensorRawPPGTimestamp | 是否支持返回 PPG 历史数据的采集开始时间（5.2.5.1） |
 
 
 ##### 3.1.7 读取连接态 RSSI
@@ -3178,17 +3179,41 @@ DHBleSdk.recordRealtimeControl(true, controlCallback)
 | 数据 | 获取方式 | 说明 |
 | ---- | -------- | ---- |
 | PPG/ACC/PPG Red/IR原始数据 | 历史获取 | APP控制设备开始/停止采集, 采集完成后主动同步历史数据 |
+| RRI数据 | 历史获取 | APP单独启动/停止RRI采集, 采集结束后同步; 每组最多64项, 单位毫秒 |
 | 睡眠状态数据 | 实时推送 | 设备在睡眠过程中自动推送, APP只需订阅回调 |
 
 > [!IMPORTANT]
 >
-> PPG/ACC/PPG Red/IR原始数据不支持实时推送, 仅支持历史方式获取; 睡眠状态数据只使用实时推送, 不通过历史原始数据接口获取.
+> PPG/ACC/PPG Red/IR及RRI原始数据不支持实时推送, 仅支持历史方式获取; 睡眠状态数据只使用实时推送, 不通过历史原始数据接口获取.
 >
-> 设备只保存最近一次约1分钟的PPG原始数据, 无论由定时监测还是手动测量触发, 下一次采集都可能覆盖尚未同步的数据. 每次采集完成后, 设备会通过 `SensorRawControlCallback.onResult(reason)` 通知停止; 收到通知后应及时调用 `ringGetHistorySensorRaw()` 同步并持久化数据.
->
-> 配置表属性: `isSupportSensorRawPPG` (PPG), `isSupportSensorRawACC` (ACC), `isSupportSensorRawPPGRed` (PPG Red), `isSupportSensorRawIR` (IR), `isSupportSensorRawSleep` (睡眠实时数据).
+> 设备只保留最近一次采集的 PPG 原始数据（约 1 分钟）。下次定时或手动采集都可能覆盖尚未读取的数据。收到 `SensorRawControlCallback.onResult(reason)` 停止通知后，请及时调用 `ringGetHistorySensorRaw()` 读取历史数据。如需保存，由 App 保存 `SensorHistoryRawCallback.onResult` 返回的记录。
 
-PPG/ACC/PPG Red/IR历史采集的 `sensorType` 合法组合:
+| 功能配置表属性 | 为 `true` 时支持的功能 |
+| --- | --- |
+| `isSupportSensorRawPPG` | 绿光 PPG 原始数据采集与历史读取 |
+| `isSupportSensorRawACC` | 加速度（ACC）原始数据采集与历史读取 |
+| `isSupportSensorRawPPGRed` | 红光 PPG 原始数据采集与历史读取 |
+| `isSupportSensorRawIR` | 红外（IR）原始数据采集与历史读取 |
+| `isSupportSensorRawSleep` | 睡眠状态实时推送 |
+| `isSupportSensorRawRRI` | RRI 采集与历史读取 |
+| `isSupportSensorRawPPGTimestamp` | PPG（绿光、红光、IR）历史数据返回采集开始时间；同一次采集的各组时间戳相同。为 `false` 时仍可用 `ringGetHistorySensorRaw()` 读取设备支持的 PPG 数据，但不带时间戳。 |
+
+##### 5.2.5.0 启动与停止传感器原始数据采集
+
+> 本接口用于控制PPG/ACC/PPG Red/IR及RRI历史原始数据采集, 睡眠实时数据无需调用此接口.
+
+方法说明:
+
+`fun ringControlSensorRaw(outputType: Int, sensorType: Int)`
+
+参数说明:
+
+| 参数       | 类型 | 说明         | 值                                    |
+| ---------- | ---- | ------------ | ------------------------------------- |
+| outputType | Int  | 输出控制类型 | 1: 开启Sensor输出<br>2: 关闭Sensor输出 |
+| sensorType | Int  | 传感器类型 | 见下表 |
+
+`sensorType` 取值：
 
 | 值   | 含义              | 说明                    |
 | ---- | ----------------- | ----------------------- |
@@ -3201,80 +3226,21 @@ PPG/ACC/PPG Red/IR历史采集的 `sensorType` 合法组合:
 | 11   | 绿光 + ACC + 红外 | 绿光、ACC与红外同时输出 |
 | 12   | 红光 + 红外       | 红光与红外同时输出      |
 | 13   | 红光 + ACC + 红外 | 红光、ACC与红外同时输出 |
+| 16   | RRI               | 仅RRI, 不与其它传感器组合 |
 
-> **规则: 绿光与红光不能共存; 红外不能单独启动,必须与绿光或红光组合使用.**
+> **规则: 绿光与红光不能共存; 红外不能单独启动,必须与绿光或红光组合使用; RRI只能单独启动.**
 >
-> **注意:** 控制接口的 `sensorType` 是传感器按位组合值, 返回对象的 `type` 是数据类型, 两者编号定义不同. 例如 `sensorType=1` 表示开启ACC, 而历史数据 `type=1` 表示PPG; `sensorType=5` 表示红光+ACC, 而睡眠实时数据 `type=5` 表示睡眠状态.
+> **注意:** 控制接口的 `sensorType` 与返回对象的 `type` 编号不同. RRI使用 `sensorType=16`, 历史返回 `SensorHistoryRawBean.type=5`; 睡眠实时返回的 `SensorRawDataBean.type=5` 仍表示睡眠状态, 按回调和返回对象区分.
 
+**采集停止原因与指令结果**
 
-##### 5.2.5.0 PPG定时监测
+调用前先订阅 `SensorRawControlCallback`：
 
-> PPG定时监测设置, 类似心率/HRV定时监测;
->
-> 配置表属性: `isSupportPPGMonitoring`
->
-> 订阅 `ReminderSettingCallback` 获取结果.
->
-> type 固定 `HealthMonitorType.PPG`
-
-方法说明:
-
-`fun setHealthMonitor(type: HealthMonitorType, monitorBean: HealthMonitorBean, callback: ReminderSettingCallback)` 
-
-`fun getHealthMonitor(type: HealthMonitorType, callback: ReminderSettingCallback)` 
-
-参数说明:
-
-| 参数        | 类型                    | 说明 | 值                                                           |
-| ----------- | ----------------------- | ---- | ------------------------------------------------------------ |
-| type        | HealthMonitorType       | 枚举 | 固定 `HealthMonitorType.PPG`                                 |
-| monitorBean | HealthMonitorBean       | 类   | isOpen: true开/false关<br>remindDuration: 间隔时间默认30分钟<br>startHour: 0 固定<br>startMin: 0 固定<br>endHour: 23 固定<br>endMin: 59 固定 |
-| callback    | ReminderSettingCallback | 接口 | 设置结果: onSuccess()/onFail();<br>查询结果: onResult(DrinkReminderBean) |
-
-调用示例:
-
-```kotlin
-//设置PPG监听
-val healthMonitorBean = HealthMonitorBean()
-healthMonitorBean.isOpen = true
-healthMonitorBean.remindDuration = 60
-healthMonitorBean.startHour = 0
-healthMonitorBean.startMin = 0
-healthMonitorBean.endHour = 23
-healthMonitorBean.endMin = 59
-DHBleSdk.setHealthMonitor(HealthMonitorType.PPG, healthMonitorBean, object : ReminderSettingCallback {
-    override fun onSuccess() { /* 设置成功 */ }
-    override fun onFail(errorCode: Int) { /* 设置失败 */ }
-    override fun onResult(data: DrinkReminderBean?) { /* 查询结果返回(配合 getHealthMonitor) */ }
-})
-
-//获取PPG监听
-DHBleSdk.getHealthMonitor(HealthMonitorType.PPG, object : ReminderSettingCallback {
-    override fun onSuccess() = Unit
-    override fun onFail(errorCode: Int) { /* 查询失败 */ }
-    override fun onResult(data: DrinkReminderBean?) { /* 当前PPG监听配置 */ }
-})
-```
-
-
-##### 5.2.5.1 启动与关闭传感器原始数据
-
-> 本接口仅用于控制PPG/ACC/PPG Red/IR历史原始数据采集, 睡眠实时数据无需调用此接口.
->
-> 订阅 `SensorRawControlCallback` 获取启动/关闭结果;
->
-> 设备也可能主动停止传感器, 此时通过 `SensorRawControlCallback.onResult(reason)` 通知, reason为停止原因(1字节).
-
-方法说明: 
-
-`fun ringControlSensorRaw(outputType: Int, sensorType: Int)`
-
-参数说明:
-
-| 参数       | 类型 | 说明         | 值                                    |
-| ---------- | ---- | ------------ | ------------------------------------- |
-| outputType | Int  | 输出控制类型 | 1: 开启Sensor输出<br>2: 关闭Sensor输出 |
-| sensorType | Int  | 传感器类型(按位组合) | 见上方合法组合表 |
+| 回调 | 说明 |
+| --- | --- |
+| `onResult(reason)` | 采集已停止，原因如下：<br>`1`：App 主动停止<br>`2`：采集完成<br>`9`：未佩戴（`Constants.ERROR_NOT_WORN`） |
+| `onSuccess()` | 启动或停止指令执行成功 |
+| `onFail(errorCode)` | 启动或停止指令执行失败 |
 
 调用示例:
 
@@ -3285,8 +3251,7 @@ DHBleSdk.subscribeData(sensorRawControlCallback)
 //开启PPG+ACC原始数据输出 (sensorType=3)
 DHBleSdk.ringControlSensorRaw(1, 3)
 
-//关闭PPG+ACC原始数据输出
-DHBleSdk.ringControlSensorRaw(2, 3)
+// 需要主动停止时调用：DHBleSdk.ringControlSensorRaw(2, 3)
 
 //监听控制结果与设备主动停止
 private val sensorRawControlCallback by lazy {
@@ -3302,12 +3267,22 @@ private val sensorRawControlCallback by lazy {
 }
 ```
 
+RRI调用示例（先订阅上述控制回调）:
 
-##### 5.2.5.2 历史原始数据获取
+```kotlin
+if (supportMenuBean.isSupportSensorRawRRI) {
+    DHBleSdk.ringControlSensorRaw(1, 16) // 启动RRI采集
+}
+// 需要停止时调用: DHBleSdk.ringControlSensorRaw(2, 16)
+// 收到停止通知后, 按5.2.5.1同步历史数据。
+```
 
-> PPG/ACC/PPG Red/IR原始数据仅支持历史方式获取. 设备先采集并保存数据, APP后续通过 `ringGetHistorySensorRaw()` 主动同步获取;
+
+##### 5.2.5.1 历史原始数据获取
+
+> PPG/ACC/PPG Red/IR及RRI原始数据仅支持历史方式获取. 设备先采集并保存数据, APP后续通过 `ringGetHistorySensorRaw()` 主动同步获取;
 >
-> 订阅 `SensorHistoryRawCallback` 获取数据, `onResult` 返回历史原始数据列表, `onSuccess` 表示同步完成.
+> 订阅 `SensorHistoryRawCallback` 获取数据. `onResult` 一次返回完整历史列表, 收到即表示同步完成; 无数据时返回空列表, 失败通过 `onFail(errorCode)` 返回, 无需等待 `onSuccess()`.
 
 方法说明:
 
@@ -3317,12 +3292,14 @@ SensorHistoryRawBean 字段说明:
 
 | 字段           | 类型               | 说明                                      |
 | -------------- | ------------------ | ----------------------------------------- |
-| type           | int                | 数据类型: 1=PPG, 2=ACC, 3=PPG Red, 4=IR |
-| sequence       | int                | 数据包序号, 从1开始, 每返回一个数据包递增一次; 多个传感器共用同一序号 |
+| type           | int                | 数据类型: 1=PPG, 2=ACC, 3=PPG Red, 4=IR, 5=RRI |
+| sequence       | int                | 数据组序号，从 1 开始，各传感器共用同一递增序列 |
 | ppgDataList    | List\<Integer\>    | PPG数据列表, 每项为int32                  |
 | accDataList    | List\<AccRawItem\> | ACC数据列表, 每项包含x、y、z (int16)      |
 | ppgRedDataList | List\<Integer\>    | PPG Red数据列表, 每项为int32              |
 | irDataList     | List\<Integer\>    | IR红外数据列表, 每项为int32               |
+| timestamp     | long               | Unix 时间戳（秒）：PPG 为本次采集开始时间，RRI 为本组起始时间；旧格式 PPG 和 ACC 为 `0`。 |
+| rriDataList   | List\<Long\>       | RRI值列表, 单位毫秒(ms); 每组1～64项, 不足64项时按实际数量返回 |
 
 AccRawItem 字段说明:
 
@@ -3345,16 +3322,23 @@ private val sensorHistoryRawCallback by lazy {
         override fun onResult(data: List<SensorHistoryRawBean>?) {
             data?.let {
                 Log.e("RWSDK", "SensorHistory count=${it.size}")
-                for (bean in it) { Log.e("RWSDK", "  " + bean.toString()) }
+                for (bean in it) {
+                    if (bean.type == 5) {
+                        Log.e("RWSDK", "RRI time=${bean.timestamp}, sequence=${bean.sequence}, values(ms)=${bean.rriDataList}")
+                    } else {
+                        Log.e("RWSDK", "  " + bean.toString())
+                    }
+                }
+                Log.e("RWSDK", "SensorHistory sync finished")
             }
         }
         override fun onFail(errorCode: Int) {}
-        override fun onSuccess() { Log.e("RWSDK", "SensorHistory sync finished") }
+        override fun onSuccess() = Unit
     }
 }
 ```
 
-##### 5.2.5.3 睡眠状态实时推送
+##### 5.2.5.2 睡眠状态实时推送
 
 > 睡眠状态数据只支持实时推送. 无需调用 `ringControlSensorRaw()` 启动或关闭; 设备支持此功能时, 会在睡眠过程中自动推送.
 >
@@ -3369,16 +3353,9 @@ private val sensorHistoryRawCallback by lazy {
 | type                  | int            | 固定为5, 表示睡眠状态数据 |
 | sleepDataList         | List\<long[]\> | 睡眠状态列表, 每项[0]=Unix时间戳(秒), [1]=睡眠模式 |
 
-睡眠模式:
-
-| 值 | 说明 |
-| -- | ---- |
-| 17 | 睡眠开始 |
-| 34 | 睡眠结束 |
-| 1  | 深睡 |
-| 2  | 浅睡 |
-| 3  | 清醒 |
-| 4  | REM |
+| 字段 | 取值说明 |
+| --- | --- |
+| 睡眠模式 | `17`：睡眠开始<br>`34`：睡眠结束<br>`1`：深睡<br>`2`：浅睡<br>`3`：清醒<br>`4`：REM |
 
 调用示例:
 
@@ -3413,13 +3390,56 @@ fun unregisterSleepRawDataCallback() {
 }
 ```
 
+##### 5.2.5.3 PPG定时监测
 
+> 功能配置表属性：`isSupportPPGMonitoring`。设置或查询时传入 `ReminderSettingCallback`。
 
-   
+方法说明:
+
+`fun setHealthMonitor(type: HealthMonitorType, monitorBean: HealthMonitorBean, callback: ReminderSettingCallback)`
+
+`fun getHealthMonitor(type: HealthMonitorType, callback: ReminderSettingCallback)`
+
+参数说明:
+
+| 参数        | 类型                    | 说明 | 值                                                           |
+| ----------- | ----------------------- | ---- | ------------------------------------------------------------ |
+| type        | HealthMonitorType       | 枚举 | 固定 `HealthMonitorType.PPG`                                 |
+| monitorBean | HealthMonitorBean       | 类   | isOpen：是否开启；remindDuration：监测间隔（分钟），默认 30。示例按全天 00:00–23:59 设置。 |
+| callback    | ReminderSettingCallback | 接口 | 设置成功：`onSuccess()`；查询结果：`onResult(DrinkReminderBean)`；设置或查询失败：`onFail(errorCode)`。 |
+
+调用示例:
+
+```kotlin
+// 设置 PPG 定时监测
+val healthMonitorBean = HealthMonitorBean()
+healthMonitorBean.isOpen = true
+healthMonitorBean.remindDuration = 60
+healthMonitorBean.startHour = 0
+healthMonitorBean.startMin = 0
+healthMonitorBean.endHour = 23
+healthMonitorBean.endMin = 59
+DHBleSdk.setHealthMonitor(HealthMonitorType.PPG, healthMonitorBean, object : ReminderSettingCallback {
+    override fun onSuccess() { /* 设置成功 */ }
+    override fun onFail(errorCode: Int) { /* 设置失败 */ }
+    override fun onResult(data: DrinkReminderBean?) = Unit
+})
+```
+
+查询配置（如需回读，请在设置成功后调用）：
+
+```kotlin
+DHBleSdk.getHealthMonitor(HealthMonitorType.PPG, object : ReminderSettingCallback {
+    override fun onSuccess() = Unit
+    override fun onFail(errorCode: Int) { /* 查询失败 */ }
+    override fun onResult(data: DrinkReminderBean?) { /* 当前PPG监听配置 */ }
+})
+```
+
 
 ##### 5.2.5.4 PPG采样率设置与获取
 
-> 功能配置表属性：`isSupportPpgSampleRate`。设置或查询PPG采样率，单位Hz，例如100Hz、200Hz，具体可用值需设备固件支持。
+> 功能配置表属性：`isSupportPpgSampleRate`。
 
 ```kotlin
 fun setPpgSampleRate(sampleRate: Int, callback: CustomStatusCallback)
@@ -3428,7 +3448,7 @@ fun getPpgSampleRate(callback: PpgSampleRateCallback)
 
 | 参数/回调 | 说明 |
 | --------- | ---- |
-| sampleRate | 采样率，单位Hz，具体可用值需设备固件支持 |
+| sampleRate | 设置范围 0～1000 Hz，请选择固件支持的采样率。 |
 | CustomStatusCallback | `onSuccess()`设置成功；`onFail(errorCode)`失败 |
 | PpgSampleRateCallback | `onResult(Int)`返回当前采样率，单位Hz；`onFail(errorCode)`失败 |
 
@@ -3437,7 +3457,11 @@ DHBleSdk.setPpgSampleRate(100, object : CustomStatusCallback {
     override fun onSuccess() { Log.e("RWSDK", "PPG sample rate saved") }
     override fun onFail(errorCode: Int) { Log.e("RWSDK", "set failed=$errorCode") }
 })
+```
 
+查询采样率（如需回读，请在设置成功后调用）：
+
+```kotlin
 DHBleSdk.getPpgSampleRate(object : PpgSampleRateCallback {
     override fun onSuccess() = Unit
     override fun onResult(data: Int) { Log.e("RWSDK", "PPG sample rate=$data Hz") }
@@ -3446,6 +3470,12 @@ DHBleSdk.getPpgSampleRate(object : PpgSampleRateCallback {
 ```
 
 ## SDK修订记录
+
+**v2.0.0_20261130** (2026.11.30)
+
+- 新增 RRI 采集与历史读取，功能属性为 `isSupportSensorRawRRI`；`rriDataList` 中的 RRI 值以毫秒为单位。
+- PPG 历史数据新增采集开始时间：支持 `isSupportSensorRawPPGTimestamp` 的设备通过 `SensorHistoryRawBean.timestamp` 返回绿光、红光和 IR 的采集开始时间（Unix 秒）；不支持时为 `0`。
+- 统一未佩戴返回码：实时单项检测、综合检测和原始传感器采集因未佩戴而结束时，均返回 `9`（`Constants.ERROR_NOT_WORN`）。
 
 **v2.0.0_20261116** (2026.11.16)
 
@@ -3549,7 +3579,7 @@ DHBleSdk.getPpgSampleRate(object : PpgSampleRateCallback {
 - 添加震动间隔时长设置(3.2.1.22)
 
 **v2.0.0_20260429** (2026.04.29)
-- 添加PPG定时监测功能(5.2.5.0)
+- 添加PPG定时监测功能(5.2.5.3)
 
 **v2.0.0_20260428** (2026.04.28)
 - OTA改成`ringOtaWithFileData`接口
@@ -3559,7 +3589,7 @@ DHBleSdk.getPpgSampleRate(object : PpgSampleRateCallback {
 - 修复设备计数长按清零时回调`onSuccess`而非`onResult`问题
 
 **v2.0.0_20260408** (2026.04.08)
-- 添加传感器原始数据历史获取功能(5.2.5.2)
+- 添加传感器原始数据历史获取功能(5.2.5.1)
 - 添加闹钟震动时长设置(3.2.1.20)
 - 添加触摸事件通知(3.2.1.21)
 

@@ -24,6 +24,7 @@ class NewMainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(binding.root)
         setSupportActionBar(binding.toolbar)
+        binding.versionInfo.text = getString(R.string.demo_app_version_value, BuildConfig.VERSION_NAME)
 
         DHBleSdk.initSDK(this)
         // Demo密码。客户App应在连接前传入当前账号对应的4位密码。

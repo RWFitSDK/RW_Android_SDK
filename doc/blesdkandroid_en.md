@@ -300,6 +300,7 @@ SupportMenuBean property definitions:
 | isSupportDeviceBodyColor | Supports setting and reading the device body color (3.2.1.36) |
 | isSupportVibrationSwitch | Supports setting and reading the vibration master switch (3.2.1.37) |
 | isSupportDeviceSize | Supports setting and reading the device size (3.2.1.38) |
+| isSupportSensorRawPPGTimestamp | Supports returning the start time of a PPG recording (5.2.5.1) |
 
 
 ##### 3.1.7 Read connected RSSI
@@ -3140,17 +3141,41 @@ This section covers two different data retrieval methods:
 | Data | Retrieval method | Description |
 | ---- | ---------------- | ----------- |
 | PPG/ACC/PPG Red/IR raw data | History retrieval | The APP starts and stops collection, then actively synchronizes the stored data |
+| RRI data | History retrieval | The APP starts and stops RRI collection separately, then synchronizes the data; up to 64 values per group, in milliseconds |
 | Sleep state data | Real-time push | The device automatically pushes data during sleep; the APP only needs to subscribe to the callback |
 
 > [!IMPORTANT]
 >
-> PPG/ACC/PPG Red/IR raw data does not support real-time push and is available only through history retrieval. Sleep state data uses only real-time push and is not retrieved through the historical raw data API.
+> PPG/ACC/PPG Red/IR and RRI raw data does not support real-time push and is available only through history retrieval. Sleep state data uses only real-time push and is not retrieved through the historical raw data API.
 >
-> The device stores only the latest PPG raw-data record, containing approximately one minute of data, whether collection is triggered by scheduled monitoring or a manual measurement. A subsequent collection may overwrite data that has not yet been synchronized. When collection finishes, the device reports the stop through `SensorRawControlCallback.onResult(reason)`. Call `ringGetHistorySensorRaw()` promptly to synchronize and persist the data.
->
-> Function table properties: `isSupportSensorRawPPG` (PPG), `isSupportSensorRawACC` (ACC), `isSupportSensorRawPPGRed` (PPG Red), `isSupportSensorRawIR` (IR), and `isSupportSensorRawSleep` (sleep real-time data).
+> The device keeps only the latest raw PPG recording (about one minute). The next scheduled or manual recording may overwrite unread data. When `SensorRawControlCallback.onResult(reason)` reports that collection has stopped, call `ringGetHistorySensorRaw()` promptly. If your app needs to keep the records, save them in `SensorHistoryRawCallback.onResult`.
 
-Valid `sensorType` combinations for PPG/ACC/PPG Red/IR historical collection:
+| Function table property | Feature supported when `true` |
+| --- | --- |
+| `isSupportSensorRawPPG` | Collect and read stored green PPG samples |
+| `isSupportSensorRawACC` | Collect and read stored accelerometer (ACC) samples |
+| `isSupportSensorRawPPGRed` | Collect and read stored red PPG samples |
+| `isSupportSensorRawIR` | Collect and read stored infrared (IR) samples |
+| `isSupportSensorRawSleep` | Receive real-time sleep state updates |
+| `isSupportSensorRawRRI` | Collect and read stored RRI samples |
+| `isSupportSensorRawPPGTimestamp` | PPG history (green, red, or IR) includes the recording start time, shared by all groups from that recording. If `false`, `ringGetHistorySensorRaw()` still reads supported PPG data, without timestamps. |
+
+##### 5.2.5.0 Start and Stop Raw Sensor Data Collection
+
+> This API controls PPG/ACC/PPG Red/IR and RRI historical raw data collection. It is not required for sleep real-time data.
+
+Method Description:
+
+`fun ringControlSensorRaw(outputType: Int, sensorType: Int)`
+
+Parameter Description:
+
+| Parameter  | Type | Description        | Value                                         |
+| ---------- | ---- | ------------------ | --------------------------------------------- |
+| outputType | Int  | Output control type | 1: Start Sensor output<br>2: Stop Sensor output |
+| sensorType | Int  | Sensor type | See the table below |
+
+Supported `sensorType` values:
 
 | Value | Meaning              | Description                          |
 | ----- | -------------------- | ------------------------------------ |
@@ -3163,77 +3188,21 @@ Valid `sensorType` combinations for PPG/ACC/PPG Red/IR historical collection:
 | 11    | PPG Green + ACC + IR | PPG Green, ACC and IR simultaneously |
 | 12    | PPG Red + IR         | PPG Red and IR simultaneously        |
 | 13    | PPG Red + ACC + IR   | PPG Red, ACC and IR simultaneously   |
+| 16    | RRI                  | RRI only; cannot be combined with other sensors |
 
-> **Rules: PPG Green and PPG Red cannot coexist; IR cannot start alone, must be combined with PPG Green or PPG Red.**
+> **Rules: PPG Green and PPG Red cannot coexist; IR cannot start alone and must be combined with PPG Green or PPG Red. RRI can only be started on its own.**
 >
-> **Note:** The control API's `sensorType` is a sensor bitmask, while the returned object's `type` is a data type. They use different numbering. For example, `sensorType=1` starts ACC, while historical data `type=1` means PPG. `sensorType=5` starts PPG Red + ACC, while sleep real-time data `type=5` means a sleep state.
+> **Note:** The control API's `sensorType` and the returned object's `type` use different numbering. RRI uses `sensorType=16` and returns `SensorHistoryRawBean.type=5`. In the sleep real-time callback, `SensorRawDataBean.type=5` still means sleep state data. Use the callback and returned object type to distinguish them.
 
+**Collection stop reasons and command results**
 
-##### 5.2.5.0 PPG Timed Monitoring
+Subscribe to `SensorRawControlCallback` before calling this method:
 
-> PPG timed monitoring setting, similar to heart rate/HRV timed monitoring;
->
-> Configuration table attribute: `isSupportPPGMonitoring`
->
-> The result is returned via `ReminderSettingCallback`.
-
-Method Description:
-
-`fun setHealthMonitor(type: HealthMonitorType, monitorBean: HealthMonitorBean, callback: ReminderSettingCallback)` — type is fixed `HealthMonitorType.PPG`
-
-`fun getHealthMonitor(type: HealthMonitorType, callback: ReminderSettingCallback)` — type is fixed `HealthMonitorType.PPG`
-
-Parameter Description:
-
-| Parameter    | Type                    | Description | Value                                                           |
-| ------------ | ----------------------- | ----------- | --------------------------------------------------------------- |
-| type         | HealthMonitorType       | Enum        | Fixed `HealthMonitorType.PPG`                                   |
-| monitorBean  | HealthMonitorBean       | Entity      | isOpen: true on/false off<br>remindDuration: default interval 30 minutes<br>startHour: 0 fixed<br>startMin: 0 fixed<br>endHour: 23 fixed<br>endMin: 59 fixed |
-| callback     | ReminderSettingCallback | Interface   | Set result: onSuccess()/onFail();<br>Query result: onResult(DrinkReminderBean); |
-
-Example of usage:
-
-```kotlin
-//Set PPG monitoring
-val healthMonitorBean = HealthMonitorBean()
-healthMonitorBean.isOpen = true
-healthMonitorBean.remindDuration = 60
-healthMonitorBean.startHour = 0
-healthMonitorBean.startMin = 0
-healthMonitorBean.endHour = 23
-healthMonitorBean.endMin = 59
-DHBleSdk.setHealthMonitor(HealthMonitorType.PPG, healthMonitorBean, object : ReminderSettingCallback {
-    override fun onSuccess() { /* set success */ }
-    override fun onFail(errorCode: Int) { /* set failed */ }
-    override fun onResult(data: DrinkReminderBean?) { /* query result (with getHealthMonitor) */ }
-})
-
-//Get PPG monitoring configuration
-DHBleSdk.getHealthMonitor(HealthMonitorType.PPG, object : ReminderSettingCallback {
-    override fun onSuccess() = Unit
-    override fun onFail(errorCode: Int) { /* query failed */ }
-    override fun onResult(data: DrinkReminderBean?) { /* current PPG monitoring configuration */ }
-})
-```
-
-##### 5.2.5.1 Start and Stop Sensor Raw Data
-
-> This API controls only PPG/ACC/PPG Red/IR historical raw data collection. It is not required for sleep real-time data.
->
-> Subscribe to `SensorRawControlCallback` to receive start/stop results;
->
-> The device may also stop the sensor actively, notified via `SensorRawControlCallback.onResult(reason)`, where reason is the stop cause (1 byte).
-
-Method Description: 
-
-`fun ringControlSensorRaw(outputType: Int, sensorType: Int)`
-
-Parameter Description:
-
-| Parameter  | Type | Description        | Value                                         |
-| ---------- | ---- | ------------------ | --------------------------------------------- |
-| outputType | Int  | Output control type | 1: Start Sensor output<br>2: Stop Sensor output |
-| sensorType | Int  | Sensor type (bitmask) | See valid combinations table above |
+| Callback | Description |
+| --- | --- |
+| `onResult(reason)` | Collection stopped for one of the following reasons:<br>`1`: App requested a stop<br>`2`: Collection completed<br>`9`: Device not worn (`Constants.ERROR_NOT_WORN`) |
+| `onSuccess()` | The start or stop command succeeded |
+| `onFail(errorCode)` | The start or stop command failed |
 
 Example of usage:
 
@@ -3244,8 +3213,7 @@ DHBleSdk.subscribeData(sensorRawControlCallback)
 //Start PPG+ACC raw data output (sensorType=3)
 DHBleSdk.ringControlSensorRaw(1, 3)
 
-//Stop PPG+ACC raw data output
-DHBleSdk.ringControlSensorRaw(2, 3)
+// To stop collection manually, call DHBleSdk.ringControlSensorRaw(2, 3).
 
 //Listen for control results and device-initiated stop
 private val sensorRawControlCallback by lazy {
@@ -3261,12 +3229,22 @@ private val sensorRawControlCallback by lazy {
 }
 ```
 
+RRI example (subscribe to the control callback above first):
 
-##### 5.2.5.2 Historical Raw Data Retrieval
+```kotlin
+if (supportMenuBean.isSupportSensorRawRRI) {
+    DHBleSdk.ringControlSensorRaw(1, 16) // Start RRI collection.
+}
+// To stop: DHBleSdk.ringControlSensorRaw(2, 16)
+// After receiving the stop notification, retrieve history as described in 5.2.5.1.
+```
 
-> PPG/ACC/PPG Red/IR raw data is available only through history retrieval. The device collects and stores the data first, and the APP later actively synchronizes it using `ringGetHistorySensorRaw()`.
+
+##### 5.2.5.1 Historical Raw Data Retrieval
+
+> PPG/ACC/PPG Red/IR and RRI raw data is available only through history retrieval. The device collects and stores the data first, and the APP later actively synchronizes it using `ringGetHistorySensorRaw()`.
 >
-> Subscribe to `SensorHistoryRawCallback` to receive data. `onResult` returns the historical raw data list, and `onSuccess` indicates that synchronization is complete.
+> Subscribe to `SensorHistoryRawCallback`. `onResult` returns the complete history list once and indicates synchronization is complete. It returns an empty list when no data is available; failures are reported through `onFail(errorCode)`. Do not wait for `onSuccess()`.
 
 Method Description:
 
@@ -3276,12 +3254,14 @@ SensorHistoryRawBean fields:
 
 | Field          | Type               | Description |
 | -------------- | ------------------ | ----------- |
-| type           | int                | Data type: 1=PPG, 2=ACC, 3=PPG Red, 4=IR |
-| sequence       | int                | Packet sequence starting from 1 and incrementing for every returned packet; all enabled sensors share the same sequence |
+| type           | int                | Data type: 1=PPG, 2=ACC, 3=PPG Red, 4=IR, 5=RRI |
+| sequence       | int                | Group number, starting at 1. All sensors share one increasing sequence. |
 | ppgDataList    | List\<Integer\>    | PPG data list; each item is int32 |
 | accDataList    | List\<AccRawItem\> | ACC data list; each item contains x, y, and z (int16) |
 | ppgRedDataList | List\<Integer\>    | PPG Red data list; each item is int32 |
 | irDataList     | List\<Integer\>    | IR data list; each item is int32 |
+| timestamp     | long               | Unix timestamp in seconds: recording start for PPG, group start for RRI; `0` for legacy PPG and ACC. |
+| rriDataList   | List\<Long\>       | RRI values in milliseconds (ms); 1–64 values per group, with the actual number returned for a partial group |
 
 AccRawItem fields:
 
@@ -3304,16 +3284,23 @@ private val sensorHistoryRawCallback by lazy {
         override fun onResult(data: List<SensorHistoryRawBean>?) {
             data?.let {
                 Log.e("RWSDK", "SensorHistory count=${it.size}")
-                for (bean in it) { Log.e("RWSDK", "  " + bean.toString()) }
+                for (bean in it) {
+                    if (bean.type == 5) {
+                        Log.e("RWSDK", "RRI time=${bean.timestamp}, sequence=${bean.sequence}, values(ms)=${bean.rriDataList}")
+                    } else {
+                        Log.e("RWSDK", "  " + bean.toString())
+                    }
+                }
+                Log.e("RWSDK", "SensorHistory sync finished")
             }
         }
         override fun onFail(errorCode: Int) {}
-        override fun onSuccess() { Log.e("RWSDK", "SensorHistory sync finished") }
+        override fun onSuccess() = Unit
     }
 }
 ```
 
-##### 5.2.5.3 Sleep State Real-Time Push
+##### 5.2.5.2 Sleep State Real-Time Push
 
 > Sleep state data supports only real-time push. Do not call `ringControlSensorRaw()` to start or stop it. When supported by the device, sleep state data is automatically pushed during sleep.
 >
@@ -3328,16 +3315,9 @@ Return Value:
 | type                    | int            | Fixed at 5, indicating sleep state data |
 | sleepDataList           | List\<long[]\> | Sleep state list; each item contains [0]=Unix timestamp in seconds and [1]=sleep mode |
 
-Sleep modes:
-
-| Value | Description |
-| ----- | ----------- |
-| 17    | Sleep start |
-| 34    | Sleep end |
-| 1     | Deep sleep |
-| 2     | Light sleep |
-| 3     | Awake |
-| 4     | REM |
+| Field | Values |
+| --- | --- |
+| Sleep mode | `17`: Sleep start<br>`34`: Sleep end<br>`1`: Deep sleep<br>`2`: Light sleep<br>`3`: Awake<br>`4`: REM |
 
 Example of usage:
 
@@ -3372,9 +3352,55 @@ fun unregisterSleepRawDataCallback() {
 }
 ```
 
+##### 5.2.5.3 PPG Timed Monitoring
+
+> Requires `isSupportPPGMonitoring`. Pass a `ReminderSettingCallback` when setting or reading the configuration.
+
+Method Description:
+
+`fun setHealthMonitor(type: HealthMonitorType, monitorBean: HealthMonitorBean, callback: ReminderSettingCallback)` — type is fixed `HealthMonitorType.PPG`
+
+`fun getHealthMonitor(type: HealthMonitorType, callback: ReminderSettingCallback)` — type is fixed `HealthMonitorType.PPG`
+
+Parameter Description:
+
+| Parameter    | Type                    | Description | Value                                                           |
+| ------------ | ----------------------- | ----------- | --------------------------------------------------------------- |
+| type         | HealthMonitorType       | Enum        | Fixed `HealthMonitorType.PPG`                                   |
+| monitorBean  | HealthMonitorBean       | Entity      | isOpen: enable or disable monitoring; remindDuration: interval in minutes (default: 30). The example uses the full day, 00:00–23:59. |
+| callback     | ReminderSettingCallback | Interface   | Set succeeded: `onSuccess()`; read result: `onResult(DrinkReminderBean)`; either operation failed: `onFail(errorCode)`. |
+
+Example of usage:
+
+```kotlin
+//Set PPG monitoring
+val healthMonitorBean = HealthMonitorBean()
+healthMonitorBean.isOpen = true
+healthMonitorBean.remindDuration = 60
+healthMonitorBean.startHour = 0
+healthMonitorBean.startMin = 0
+healthMonitorBean.endHour = 23
+healthMonitorBean.endMin = 59
+DHBleSdk.setHealthMonitor(HealthMonitorType.PPG, healthMonitorBean, object : ReminderSettingCallback {
+    override fun onSuccess() { /* set success */ }
+    override fun onFail(errorCode: Int) { /* set failed */ }
+    override fun onResult(data: DrinkReminderBean?) = Unit
+})
+```
+
+Read the configuration (to verify a change, call this after the set succeeds):
+
+```kotlin
+DHBleSdk.getHealthMonitor(HealthMonitorType.PPG, object : ReminderSettingCallback {
+    override fun onSuccess() = Unit
+    override fun onFail(errorCode: Int) { /* query failed */ }
+    override fun onResult(data: DrinkReminderBean?) { /* current PPG monitoring configuration */ }
+})
+```
+
 ##### 5.2.5.4 Set and Get PPG Sample Rate
 
-> Requires `isSupportPpgSampleRate`. Set or read the PPG sample rate in Hz, for example 100 Hz or 200 Hz. Supported values depend on the device firmware.
+> Requires `isSupportPpgSampleRate`.
 
 ```kotlin
 fun setPpgSampleRate(sampleRate: Int, callback: CustomStatusCallback)
@@ -3383,7 +3409,7 @@ fun getPpgSampleRate(callback: PpgSampleRateCallback)
 
 | Parameter/Callback | Description |
 | ------------------ | ----------- |
-| sampleRate | Sample rate in Hz. Supported values depend on the device firmware |
+| sampleRate | Set a rate from 0 to 1000 Hz. Choose a rate supported by the firmware. |
 | CustomStatusCallback | `onSuccess()` when saved; `onFail(errorCode)` on failure |
 | PpgSampleRateCallback | `onResult(Int)` returns the current sample rate in Hz; `onFail(errorCode)` on failure |
 
@@ -3392,7 +3418,11 @@ DHBleSdk.setPpgSampleRate(100, object : CustomStatusCallback {
     override fun onSuccess() { Log.e("RWSDK", "PPG sample rate saved") }
     override fun onFail(errorCode: Int) { Log.e("RWSDK", "set failed=$errorCode") }
 })
+```
 
+Read the sample rate (to verify a change, call this after the set succeeds):
+
+```kotlin
 DHBleSdk.getPpgSampleRate(object : PpgSampleRateCallback {
     override fun onSuccess() = Unit
     override fun onResult(data: Int) { Log.e("RWSDK", "PPG sample rate=$data Hz") }
@@ -3401,6 +3431,12 @@ DHBleSdk.getPpgSampleRate(object : PpgSampleRateCallback {
 ```
 
 ## SDK Revision History
+
+**V2.0.0_20261130** (2026.11.30)
+
+- Added RRI collection and history retrieval on devices with `isSupportSensorRawRRI`. RRI values in `rriDataList` are in milliseconds.
+- PPG history now includes the recording start time for green, red, and IR channels. On devices with `isSupportSensorRawPPGTimestamp`, `SensorHistoryRawBean.timestamp` is the start time in Unix seconds; otherwise it is `0`.
+- Standardized the not-worn code: single real-time measurements, composite measurements, and raw sensor collection all report `9` (`Constants.ERROR_NOT_WORN`) when they end because the device is not worn.
 
 **V2.0.0_20261116** (2026.11.16)
 

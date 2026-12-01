@@ -60,5 +60,7 @@ data class DemoSettingItem(
     val id: String,
     val title: String,
     val subtitle: String,
-    val valueText: String
+    val valueText: String,
+    val switchChecked: Boolean? = null,
+    val switchEnabled: Boolean = true
 )

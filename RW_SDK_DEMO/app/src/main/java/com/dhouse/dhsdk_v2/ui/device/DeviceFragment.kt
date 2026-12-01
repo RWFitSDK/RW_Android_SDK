@@ -36,9 +36,12 @@ class DeviceFragment : Fragment() {
     private var _binding: FragmentDeviceBinding? = null
     private val binding get() = _binding!!
     private var removeObserver: (() -> Unit)? = null
-    private val adapter = DeviceSettingAdapter(::handleSetting)
+    private val adapter = DeviceSettingAdapter(::handleSetting) { item, checked ->
+        if (item.id == "factory_mode") setFactoryMode(checked)
+    }
     private val settingValues = mutableMapOf<String, String>()
     private var pendingSensorRawAction: Int? = null
+    private var sensorRawType = DemoSensorRawType.PPG
     private var sensorHistoryCallback: SensorHistoryRawCallback? = null
     private var sensorHistoryLoadingDialog: AlertDialog? = null
     private var customNumberDialog: BottomSheetDialog? = null
@@ -49,7 +52,13 @@ class DeviceFragment : Fragment() {
     private val sensorRawControlCallback = object : SensorRawControlCallback {
         override fun onResult(data: Int?) {
             if (!isAdded) return
-            updateSettingValue("sensor_raw_ppg", getString(R.string.demo_sensor_collection_complete))
+            val status = getString(when (data) {
+                1 -> R.string.demo_sensor_stop_sent
+                Constants.ERROR_NOT_WORN -> R.string.demo_measurement_not_worn
+                else -> R.string.demo_sensor_collection_complete
+            })
+            Log.i("RWSDK", "sensor collection stopped: type=${sensorRawType.name}, reason=$data")
+            updateSettingValue(sensorRawType.settingId, status)
         }
 
         override fun onSuccess() {
@@ -58,10 +67,10 @@ class DeviceFragment : Fragment() {
             if (!isAdded || action == null) return
             val started = action == SENSOR_RAW_START
             updateSettingValue(
-                "sensor_raw_ppg",
+                sensorRawType.settingId,
                 getString(if (started) R.string.demo_sensor_collecting else R.string.demo_sensor_stop_sent)
             )
-            toast(getString(if (started) R.string.demo_sensor_ppg_started else R.string.demo_sensor_stop_sent))
+            toast(getString(if (started) sensorRawType.startedRes else R.string.demo_sensor_stop_sent))
         }
 
         override fun onFail(errorCode: Int) {
@@ -110,6 +119,7 @@ class DeviceFragment : Fragment() {
         DHBleSdk.dispose(sensorRawControlCallback)
         sensorHistoryCallback?.let(DHBleSdk::dispose)
         sensorHistoryCallback = null
+        pendingSensorRawAction = null
         sensorHistoryLoadingDialog?.dismiss()
         sensorHistoryLoadingDialog = null
         removeObserver?.invoke()
@@ -125,7 +135,9 @@ class DeviceFragment : Fragment() {
             settingValues.remove("customer_model")
             settingValues.remove("device_body_color")
             settingValues.remove("vibration_switch")
+            settingValues.remove("vibration_duration")
             settingValues.remove("device_size")
+            settingValues.remove("factory_mode")
             settingValues.remove("bt_name")
             settingValues.remove("custom_text_display")
             btNameCallback?.let(DHBleSdk::dispose)
@@ -170,6 +182,9 @@ class DeviceFragment : Fragment() {
             } else if (item.id == "device_size") {
                 item.copy(valueText = settingValues[item.id]
                     ?: state.deviceSize.takeIf { it in 0..255 }?.let(::deviceSizeText) ?: item.valueText)
+            } else if (item.id == "factory_mode") {
+                item.copy(switchChecked = settingValues[item.id] == getString(R.string.demo_enabled),
+                    switchEnabled = state.ready)
             } else settingValues[item.id]?.let { item.copy(valueText = it) } ?: item
         }
         adapter.submit(settings)
@@ -240,6 +255,7 @@ class DeviceFragment : Fragment() {
             "ppg_sample_rate", "customer_model" -> showFirmwareSetting(item.id)
             "device_body_color" -> showDeviceBodyColor()
             "vibration_switch" -> showVibrationSwitch()
+            "vibration_duration" -> showVibrationDuration()
             "device_size" -> showDeviceSize()
             "bt_name" -> showDeviceNameInput(item.id)
             "raise_to_wake" -> editTimeRange(getString(R.string.demo_raise_to_wake), 8, 0, 20, 0) { enabled, sh, sm, eh, em ->
@@ -388,7 +404,8 @@ class DeviceFragment : Fragment() {
                     .setPositiveButton(R.string.demo_modify) { _, _ -> resetPassword() }
                     .show()
             }
-            "sensor_raw_ppg" -> showSensorRawPpgActions()
+            "sensor_raw_ppg" -> showSensorRawActions(DemoSensorRawType.PPG)
+            "sensor_raw_rri" -> showSensorRawActions(DemoSensorRawType.RRI)
             "power" -> showPowerActions()
             "monitor_hr", "monitor_bo", "monitor_hrv", "monitor_pressure",
             "monitor_bp", "monitor_sugar", "monitor_temp", "monitor_ppg" -> {
@@ -458,39 +475,39 @@ class DeviceFragment : Fragment() {
         DHBleSdk.getScreenOn()
     }
 
-    private fun showSensorRawPpgActions() {
+    private fun showSensorRawActions(type: DemoSensorRawType) {
         choose(
-            getString(R.string.demo_sensor_raw_ppg),
+            getString(type.titleRes),
             arrayOf(
-                getString(R.string.demo_start_ppg),
-                getString(R.string.demo_stop_ppg),
-                getString(R.string.demo_get_ppg_history)
+                getString(type.startRes),
+                getString(type.stopRes),
+                getString(type.getHistoryRes)
             )
         ) { action ->
             when (action) {
-                0 -> controlSensorRawPpg(SENSOR_RAW_START)
-                1 -> controlSensorRawPpg(SENSOR_RAW_STOP)
-                2 -> getSensorRawPpgHistory()
+                0 -> controlSensorRaw(type, SENSOR_RAW_START)
+                1 -> controlSensorRaw(type, SENSOR_RAW_STOP)
+                2 -> getSensorRawHistory(type)
             }
         }
     }
 
-    private fun controlSensorRawPpg(action: Int) {
+    private fun controlSensorRaw(type: DemoSensorRawType, action: Int) {
         if (pendingSensorRawAction != null) return
+        sensorRawType = type
         pendingSensorRawAction = action
         if (action == SENSOR_RAW_STOP) {
-            updateSettingValue("sensor_raw_ppg", getString(R.string.demo_sensor_stopping))
+            updateSettingValue(type.settingId, getString(R.string.demo_sensor_stopping))
         }
-        // 同时采集PPG绿光与ACC，sensorType按位组合：ACC(1) | PPG绿光(2) = 3。
-        DHBleSdk.ringControlSensorRaw(action, SENSOR_TYPE_PPG_ACC)
+        DHBleSdk.ringControlSensorRaw(action, type.sensorBitmap)
     }
 
-    private fun getSensorRawPpgHistory() {
+    private fun getSensorRawHistory(type: DemoSensorRawType) {
         if (sensorHistoryCallback != null) return
         val callback = object : SensorHistoryRawCallback {
             override fun onResult(data: List<SensorHistoryRawBean>?) {
                 // 历史数据在设备返回结束包后一次性通过 onResult 返回，收到即表示读取完成。
-                finishSensorHistory(this, data.orEmpty())
+                finishSensorHistory(this, type, data.orEmpty())
             }
 
             override fun onSuccess() {
@@ -498,13 +515,13 @@ class DeviceFragment : Fragment() {
             }
 
             override fun onFail(errorCode: Int) {
-                finishSensorHistory(this, null)
+                finishSensorHistory(this, type, null)
                 if (isAdded) toast(getString(R.string.demo_setting_failed, errorCode))
             }
         }
         sensorHistoryCallback = callback
         sensorHistoryLoadingDialog = AlertDialog.Builder(requireContext())
-            .setTitle(R.string.demo_ppg_history)
+            .setTitle(type.historyTitleRes)
             .setMessage(R.string.demo_reading_history)
             .setCancelable(false)
             .create()
@@ -513,36 +530,33 @@ class DeviceFragment : Fragment() {
         DHBleSdk.ringGetHistorySensorRaw()
     }
 
-    private fun finishSensorHistory(callback: SensorHistoryRawCallback, records: List<SensorHistoryRawBean>?) {
+    private fun finishSensorHistory(callback: SensorHistoryRawCallback, type: DemoSensorRawType, records: List<SensorHistoryRawBean>?) {
         DHBleSdk.dispose(callback)
         if (sensorHistoryCallback === callback) sensorHistoryCallback = null
         sensorHistoryLoadingDialog?.dismiss()
         sensorHistoryLoadingDialog = null
         if (!isAdded || records == null) return
 
-        val sampleCount = records.sumOf(::sensorHistorySampleCount)
+        Log.i("RWSDK", "sensor history type=${type.name}, records=$records")
+        val displayed = type.displayRecords(records)
+        val sampleCount = displayed.sumOf(::sensorHistorySampleCount)
         updateSettingValue(
-            "sensor_raw_ppg",
-            getString(R.string.demo_ppg_history_summary, records.size, sampleCount)
+            type.settingId,
+            getString(R.string.demo_ppg_history_summary, displayed.size, sampleCount)
         )
-        if (records.isEmpty()) {
-            showPpgHistoryResult(getString(R.string.demo_ppg_history_empty))
-            return
+        val message = if (displayed.isEmpty()) {
+            getString(type.emptyRes)
+        } else if (type == DemoSensorRawType.RRI) {
+            displayed.joinToString("\n\n") { record ->
+                val time = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault())
+                    .format(java.util.Date(record.timestamp * 1000))
+                "$time · #${record.sequence} · ${record.rriDataList.size} RRI\n${rriHistoryValues(record)} ms"
+            }
+        } else {
+            getString(R.string.demo_ppg_history_result, displayed.size, sampleCount)
         }
-        showPpgHistoryResult(getString(R.string.demo_ppg_history_result, records.size, sampleCount))
-    }
-
-    private fun sensorHistorySampleCount(record: SensorHistoryRawBean): Int = when (record.type) {
-        1 -> record.ppgDataList?.size ?: 0
-        2 -> record.accDataList?.size ?: 0
-        3 -> record.ppgRedDataList?.size ?: 0
-        4 -> record.irDataList?.size ?: 0
-        else -> 0
-    }
-
-    private fun showPpgHistoryResult(message: String) {
         AlertDialog.Builder(requireContext())
-            .setTitle(R.string.demo_ppg_history)
+            .setTitle(type.historyTitleRes)
             .setMessage(message)
             .setPositiveButton(R.string.demo_confirm, null)
             .show()
@@ -922,6 +936,57 @@ class DeviceFragment : Fragment() {
         dialog.show()
     }
 
+    private fun showVibrationDuration() {
+        val id = "vibration_duration"
+        val mac = DemoStateStore.state.device?.bleMac ?: return
+        fun available() = isCurrentDeviceTarget(mac) && DemoStateStore.state.supportMenu?.isSupportVibrationDuration == true
+        fun read() {
+            DHBleSdk.getVibrationDuration(object : VibrationDurationCallback {
+                override fun onSuccess() = Unit
+                override fun onResult(data: Int?) {
+                    if (available() && data != null) firmwareSettingResult(id, mac, "$data ms")
+                }
+                override fun onFail(errorCode: Int) = firmwareSettingFailed(id, mac, errorCode)
+            })
+        }
+        choose(getString(R.string.demo_vibration_duration), arrayOf(
+            getString(R.string.demo_setting_read), getString(R.string.demo_setting_write))) { action ->
+            if (!available()) return@choose
+            if (action == 0) { read(); return@choose }
+            val input = EditText(requireContext()).apply {
+                inputType = InputType.TYPE_CLASS_NUMBER
+                isSingleLine = true
+                setHint(R.string.demo_vibration_duration_range)
+            }
+            val dialog = AlertDialog.Builder(requireContext())
+                .setTitle(R.string.demo_vibration_duration).setView(input)
+                .setNegativeButton(R.string.demo_cancel, null)
+                .setPositiveButton(R.string.demo_confirm, null).create()
+            firmwareSettingDialog = dialog
+            dialog.setOnShowListener {
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    if (!available()) { dialog.dismiss(); return@setOnClickListener }
+                    val ms = input.text.toString().toIntOrNull()
+                    if (ms == null || ms !in 100..1000) {
+                        input.error = getString(R.string.demo_vibration_duration_range)
+                        return@setOnClickListener
+                    }
+                    dialog.dismiss()
+                    DHBleSdk.setVibrationDuration(ms, object : CustomStatusCallback {
+                        override fun onSuccess() {
+                            if (!available()) return
+                            settingValues.remove(id)
+                            render(DemoStateStore.state)
+                            read()
+                        }
+                        override fun onFail(errorCode: Int) = firmwareSettingFailed(id, mac, errorCode)
+                    })
+                }
+            }
+            dialog.show()
+        }
+    }
+
     private fun showVibrationSwitch() {
         val mac = DemoStateStore.state.device?.bleMac
         choose(getString(R.string.demo_vibration_switch), arrayOf(
@@ -1272,6 +1337,34 @@ class DeviceFragment : Fragment() {
         })
     }
 
+    private fun setFactoryMode(enabled: Boolean) {
+        val mac = DemoStateStore.state.device?.bleMac
+        if (!isCurrentDeviceTarget(mac)) {
+            if (_binding != null) render(DemoStateStore.state)
+            return
+        }
+        val callback = object : FactoryInCallback {
+            override fun onResult(data: FactoryInBean?) = Unit
+            override fun onSuccess() {
+                DHBleSdk.dispose(this)
+                if (isCurrentDeviceTarget(mac)) {
+                    updateSettingValue("factory_mode", getString(
+                        if (enabled) R.string.demo_enabled else R.string.demo_disabled))
+                    toast(getString(R.string.demo_setting_success))
+                }
+            }
+            override fun onFail(errorCode: Int) {
+                DHBleSdk.dispose(this)
+                if (isCurrentDeviceTarget(mac)) {
+                    toast(getString(R.string.demo_setting_failed, errorCode))
+                    render(DemoStateStore.state)
+                }
+            }
+        }
+        DHBleSdk.subscribeData(callback)
+        DHBleSdk.setRingFactory(if (enabled) 1 else 0)
+    }
+
     private fun showPowerActions() {
         val menu = DemoStateStore.state.supportMenu ?: return
         val labels = mutableListOf<String>()
@@ -1454,6 +1547,5 @@ class DeviceFragment : Fragment() {
     companion object {
         private const val SENSOR_RAW_START = 1
         private const val SENSOR_RAW_STOP = 2
-        private const val SENSOR_TYPE_PPG_ACC = 2
     }
 }

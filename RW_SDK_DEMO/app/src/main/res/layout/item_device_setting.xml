@@ -62,9 +62,17 @@
         android:textSize="13sp" />
 
     <TextView
+        android:id="@+id/setting_arrow"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:text="›"
         android:textColor="#A7AFBD"
         android:textSize="24sp" />
+
+    <androidx.appcompat.widget.SwitchCompat
+        android:id="@+id/setting_switch"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:minHeight="48dp"
+        android:visibility="gone" />
 </LinearLayout>
