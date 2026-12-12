@@ -2,36 +2,31 @@ package com.dhouse.dhsdk_v2.ui.Recording
 
 import android.app.AlertDialog
 import android.content.Intent
-import android.graphics.Typeface
+import com.example.blesdk.bean.function.RecordDownloadResult
+import com.example.blesdk.bean.function.RecordDownloadStatus
+import com.example.blesdk.callback.data.RecordDownloadCallback
+import com.example.blesdk.callback.data.RecordFirstFileInfoCallback
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
 import android.util.Log
-import android.view.View
-import android.view.ViewGroup
-import android.widget.BaseAdapter
-import android.widget.LinearLayout
-import android.widget.TextView
+import android.widget.ArrayAdapter
+import kotlinx.coroutines.*
+import com.example.blesdk.bean.function.RecordFirstFileInfoBean
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
 import com.dhouse.dhsdk_v2.databinding.ActivityRecordingBinding
 import com.dhouse.dhsdk_v2.R
 import com.example.blesdk.DHBleSdk
-import com.example.blesdk.bean.function.RecordFileItemBean
-import com.example.blesdk.bean.function.RecordFileTransferBean
 import com.example.blesdk.bean.function.RecordStatusBean
 import com.example.blesdk.bean.function.RecordRealtimeDataBean
 import com.example.blesdk.callback.data.RecordControlCallback
-import com.example.blesdk.callback.data.RecordFileDeleteCallback
-import com.example.blesdk.callback.data.RecordFileListCallback
-import com.example.blesdk.callback.data.RecordFileTransferCallback
 import com.example.blesdk.callback.data.RecordFormatCallback
 import com.example.blesdk.callback.data.RecordStatusCallback
 import com.example.blesdk.blering.DevicePushType
 import com.example.blesdk.blering.OnDevicePushListener
 import com.example.blesdk.blering.PushData
-import com.example.blesdk.utils.OpusBinConverter
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -39,39 +34,39 @@ import java.util.Locale
 
 class RecordingActivity : AppCompatActivity() {
     private val binding by lazy { ActivityRecordingBinding.inflate(layoutInflater) }
-    private val fileItems = mutableListOf<RecordFileItemBean>()
     private val localFiles = mutableListOf<File>()
-    private val rows = mutableListOf<RecordingRow>()
-    private lateinit var adapter: RecordingAdapter
+    private lateinit var adapter: ArrayAdapter<String>
+    private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
+    private var visible = false
+    private var querying = false
+    private var formatting = false
+    private val headQuery = RecordingHeadQuery()
+    private val remaining get() = headQuery.remaining
+    private val firstItem get() = headQuery.firstItem
+    private var run: RecordDownloadCallback? = null
+    private var cancelling = false
+    private var protectedId: Long? = null
+    private var retry = false
     private var isRecording = false
     private var isRealtimeRecording = false
     private var realtimePackets = 0L
     private var realtimeBytes = 0L
     private var lastRealtimeSequence: Int? = null
-    private var downloadingFile: RecordFileItemBean? = null
-
-    private sealed class RecordingRow {
-        data class Header(val title: String) : RecordingRow()
-        data class DeviceFile(val item: RecordFileItemBean) : RecordingRow()
-        data class LocalFile(val file: File) : RecordingRow()
-        data class Empty(val text: String) : RecordingRow()
-    }
-
     private val recordStatusCallback = object : RecordStatusCallback {
         override fun onSuccess() {
         }
 
         override fun onFail(errorCode: Int) {
             runOnUiThread {
-                binding.recordStatus.text = "Record status: query failed $errorCode"
+                if (!visible) return@runOnUiThread
+                binding.recordStatus.text = "查询设备状态失败 ($errorCode)"
                 updateRecordButtons()
             }
         }
 
         override fun onResult(data: RecordStatusBean) {
             runOnUiThread {
-                isRecording = data.isRecording
-                updateRecordStatus(data)
+                if (visible) updateRecordStatus(data)
             }
         }
     }
@@ -82,7 +77,7 @@ class RecordingActivity : AppCompatActivity() {
                 val packet = data.value as? RecordRealtimeDataBean ?: return
                 val size = packet.audioData.size
                 runOnUiThread {
-                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    if (!visible) return@runOnUiThread
                     realtimePackets++
                     realtimeBytes += size
                     lastRealtimeSequence = packet.sequence
@@ -98,8 +93,14 @@ class RecordingActivity : AppCompatActivity() {
             if (data.type == DevicePushType.RECORD_STATUS && recordStatus != null) {
                 Log.e("RWSDK", "BLE_KEY_RECORD_STATUS push=$recordStatus")
                 runOnUiThread {
-                    isRecording = recordStatus.isRecording
+                    if (!visible) return@runOnUiThread
                     updateRecordStatus(recordStatus)
+                    if (recordStatus.fileCount >= 0) {
+                        headQuery.onCountPush(recordStatus.fileCount)
+                        if (remaining == 0 && run == null) headQuery.clearFirst()
+                        render()
+                        if (remaining > 0 && firstItem == null && run == null && !headQuery.needsRefresh) refreshFirst()
+                    }
                 }
             }
         }
@@ -141,96 +142,6 @@ class RecordingActivity : AppCompatActivity() {
         }
     }
 
-    private val recordFileListCallback = object : RecordFileListCallback {
-        override fun onSuccess() {
-        }
-
-        override fun onFail(errorCode: Int) {
-            runOnUiThread {
-                binding.loadFileList.isEnabled = true
-                toast("Load file list failed $errorCode")
-            }
-        }
-
-        override fun onResult(data: MutableList<RecordFileItemBean>) {
-            runOnUiThread {
-                binding.loadFileList.isEnabled = true
-                fileItems.clear()
-                fileItems.addAll(data)
-                refreshFileList()
-                toast("File list loaded: ${fileItems.size}")
-            }
-        }
-    }
-
-    private val recordTransferCallback = object : RecordFileTransferCallback {
-        override fun onSuccess() {
-        }
-
-        override fun onFail(errorCode: Int) {
-            runOnUiThread {
-                binding.transferStatus.text = "Transfer: failed $errorCode"
-                binding.transferProgress.progress = 0
-                downloadingFile = null
-            }
-        }
-
-        override fun onResult(data: RecordFileTransferBean) {
-            runOnUiThread {
-                val percent = (data.progress * 100).toInt().coerceIn(0, 100)
-                binding.transferProgress.progress = percent
-                binding.transferStatus.text = "Transfer: ${data.received}/${data.fileSize} bytes ($percent%)"
-                if (data.isComplete) {
-                    val filePath = saveRecordFile(data)
-                    downloadingFile = null
-                    Log.e("RWSDK", "Record transfer complete filePath=$filePath")
-                }
-            }
-        }
-    }
-
-    private val recordDeleteCallback = object : RecordFileDeleteCallback {
-        override fun onSuccess() {
-            toast("Delete success")
-            loadFileList()
-        }
-
-        override fun onFail(errorCode: Int) {
-            toast("Delete failed $errorCode")
-        }
-
-        override fun onResult(data: Int) {
-            if (data == 0) {
-                toast("Delete success")
-                loadFileList()
-            } else {
-                toast("Delete failed status=$data")
-            }
-        }
-    }
-
-    private val recordFormatCallback = object : RecordFormatCallback {
-        override fun onSuccess() {
-            toast("Format success")
-            fileItems.clear()
-            refreshFileList()
-        }
-
-        override fun onFail(errorCode: Int) {
-            toast("Format failed $errorCode")
-        }
-
-        override fun onResult(data: Int) {
-            if (data == 0) {
-                toast("Format success")
-                fileItems.clear()
-                refreshFileList()
-            } else {
-                toast("Format failed status=$data")
-            }
-        }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(binding.root)
@@ -238,11 +149,8 @@ class RecordingActivity : AppCompatActivity() {
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
         supportActionBar?.title = "Recording"
 
-        adapter = RecordingAdapter()
+        adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, mutableListOf<String>())
         binding.fileList.adapter = adapter
-
-        DHBleSdk.addOnDevicePushListener(devicePushListener)
-
         binding.recordControl.setOnClickListener {
             DHBleSdk.recordControl(!isRecording, recordControlCallback)
         }
@@ -259,17 +167,45 @@ class RecordingActivity : AppCompatActivity() {
             DHBleSdk.recordRealtimeControl(start, realtimeControlCallback)
         }
         binding.recordFormat.setOnClickListener { confirmFormat() }
-        binding.loadFileList.setOnClickListener { loadFileList() }
-        binding.fileList.setOnItemClickListener { _, _, position, _ ->
-            when (val row = rows.getOrNull(position)) {
-                is RecordingRow.DeviceFile -> showDeviceFileActions(row.item)
-                is RecordingRow.LocalFile -> showLocalFileActions(row.file)
-                else -> Unit
+        binding.refreshRecording.setOnClickListener { queryRecordStatus(); refreshFirst() }
+        binding.downloadRecording.setOnClickListener {
+            if (run == null) startDownload()
+            else if (!cancelling) {
+                cancelling = true
+                render()
+                DHBleSdk.cancelRecordDownload()
             }
         }
+        binding.fileList.setOnItemClickListener { _, _, position, _ ->
+            localFiles.getOrNull(position)?.let { showLocalFileActions(it) }
+        }
+    }
 
+    override fun onStart() {
+        super.onStart()
+        visible = true
+        DHBleSdk.addOnDevicePushListener(devicePushListener)
         refreshFileList()
+        binding.transferProgress.progress = 0
+        binding.transferStatus.text = "正在查询首文件"
         queryRecordStatus()
+        refreshFirst()
+    }
+
+    override fun onStop() {
+        visible = false
+        DHBleSdk.removeOnDevicePushListener(devicePushListener)
+        if (run != null) {
+            retry = true
+            run = null
+            DHBleSdk.cancelRecordDownload()
+        }
+        protectedId = null
+        cancelling = false
+        scope.coroutineContext.cancelChildren()
+        querying = false
+        headQuery.leavePage()
+        super.onStop()
     }
 
     override fun onSupportNavigateUp(): Boolean {
@@ -278,17 +214,109 @@ class RecordingActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        scope.cancel()
         super.onDestroy()
-        DHBleSdk.removeOnDevicePushListener(devicePushListener)
     }
 
     private fun queryRecordStatus() {
-        DHBleSdk.getRecordStatus(recordStatusCallback)
+        if (visible) DHBleSdk.getRecordStatus(recordStatusCallback)
     }
 
-    private fun loadFileList() {
-        binding.loadFileList.isEnabled = false
-        DHBleSdk.getRecordFileList(recordFileListCallback)
+    private fun refreshFirst(afterDownload: Boolean = false) {
+        if (!visible || run != null || querying || formatting) return
+        querying = true
+        render()
+        scope.launch {
+            try {
+                val info = headQuery.first {
+                    val result = CompletableDeferred<RecordFirstFileInfoBean>()
+                    DHBleSdk.getRecordFirstFileInfo(object : RecordFirstFileInfoCallback {
+                        override fun onSuccess() { result.completeExceptionally(IllegalStateException("未收到首文件信息")) }
+                        override fun onResult(data: RecordFirstFileInfoBean) { result.complete(data) }
+                        override fun onFail(errorCode: Int) { result.completeExceptionally(IllegalStateException("查询首文件失败 ($errorCode)")) }
+                    })
+                    result.await()
+                }
+                showFirst(info)
+                if (info.fileCount == 0) retry = false
+                binding.transferStatus.text = when {
+                    remaining > 0 -> "等待下载"
+                    afterDownload -> "下载完成"
+                    else -> "暂无待下载录音"
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { headQuery.clearFirst(); binding.transferStatus.text = e.message }
+            finally { if (isActive) { querying = false; render() } }
+        }
+    }
+
+    private fun showFirst(info: RecordFirstFileInfoBean) {
+        headQuery.show(info)
+        render()
+    }
+
+    private fun startDownload() {
+        if (run != null || querying || formatting || firstItem == null) return
+        val task = object : RecordDownloadCallback {
+            override fun onFileProgress(info: RecordFirstFileInfoBean, receivedBytes: Long) {
+                if (run !== this) return
+                val item = info.firstFile ?: return
+                protectedId = item.fileId
+                showFirst(info)
+                val percent = if (item.fileSize > 0) (receivedBytes * 100 / item.fileSize).toInt() else 0
+                binding.transferStatus.text = "当前录音：已下载 ${percent}%"
+                binding.transferProgress.progress = percent
+            }
+            override fun onFileReady(info: RecordFirstFileInfoBean, localPath: File) {
+                if (run !== this) return
+                getSharedPreferences("recording-duration", MODE_PRIVATE).edit()
+                    .putLong(localPath.name, info.firstFile!!.duration).apply()
+                refreshFileList()
+                binding.transferStatus.text = "当前录音已保存"
+            }
+            override fun onFinished(result: RecordDownloadResult) {
+                if (run !== this) return
+                run = null
+                cancelling = false
+                protectedId = null
+                retry = result.status != RecordDownloadStatus.COMPLETED
+                binding.transferProgress.progress = 0
+                binding.transferStatus.text = when (result.status) {
+                    RecordDownloadStatus.COMPLETED -> {
+                        binding.transferStatus.text = "下载完成，正在刷新首文件"
+                        headQuery.onDownloadCompleted { refreshFirst(afterDownload = true) }
+                        return
+                    }
+                    RecordDownloadStatus.CANCELLED -> "已取消，可继续下载"
+                    RecordDownloadStatus.FAILED -> when (result.errorCode) {
+                        RecordDownloadResult.COUNT_CHANGED -> {
+                            headQuery.clearFirst()
+                            headQuery.requireRefresh()
+                            "录音数量不一致，请点击刷新"
+                        }
+                        RecordDownloadResult.INVALID_LOCAL_FILE -> "本地文件校验失败，设备录音已保留，请删除本地文件后重试"
+                        RecordDownloadResult.CRC_MISMATCH -> "录音 CRC 校验失败，设备录音已保留"
+                        else -> "下载失败 (${result.errorCode})"
+                    } + (result.failedFileInfo?.firstFile?.let { "（文件 ID: ${it.fileId}）" } ?: "")
+                }
+                render()
+            }
+        }
+        run = task
+        binding.transferStatus.text = "正在查询首文件"
+        render()
+        DHBleSdk.downloadAllRecordFiles(recordingDir(), task)
+    }
+
+    private fun render() {
+        val item = firstItem
+        binding.firstRecording.text = "设备待下载：" + (if (remaining < 0) "—" else "${remaining} 条") +
+            (if (run != null && item != null) "（含当前录音）" else "") +
+            (item?.let { "\nID: ${it.fileId}　${deviceTimeText(it.timestamp)}　${it.duration}s　${fileSizeText(it.fileSize)}" } ?: "")
+        binding.refreshRecording.isEnabled = !querying && !formatting
+        binding.downloadRecording.isEnabled = !cancelling && (run != null || (remaining > 0 && item != null && !querying && !formatting))
+        binding.downloadRecording.text = when { cancelling -> "正在取消"; run != null -> "取消下载"; retry -> "继续下载"; else -> "下载文件" }
+        binding.recordFormat.isEnabled = run == null && !formatting && !querying
     }
 
     private fun updateRecordStatus(data: RecordStatusBean) {
@@ -318,62 +346,21 @@ class RecordingActivity : AppCompatActivity() {
     }
 
     private fun refreshFileList() {
-        loadLocalFiles()
-        rows.clear()
-        rows.add(RecordingRow.Header("Device Record Files (${fileItems.size})"))
-        if (fileItems.isEmpty()) {
-            rows.add(RecordingRow.Empty("No device files"))
-        } else {
-            rows.addAll(fileItems.map { RecordingRow.DeviceFile(it) })
-        }
-        rows.add(RecordingRow.Header("Local Recording Files (${localFiles.size})"))
-        if (localFiles.isEmpty()) {
-            rows.add(RecordingRow.Empty("No local files"))
-        } else {
-            rows.addAll(localFiles.map { RecordingRow.LocalFile(it) })
-        }
-        adapter.notifyDataSetChanged()
-    }
-
-    private fun loadLocalFiles() {
-        val dir = recordingDir()
         localFiles.clear()
-        val files = dir.listFiles { file ->
-            file.isFile
-        }?.sortedByDescending { it.lastModified() } ?: emptyList()
-        localFiles.addAll(files)
-    }
-
-    private fun showDeviceFileActions(item: RecordFileItemBean) {
-        val localFile = findLocalFile(item.fileId)
-        val actions = if (localFile != null) {
-            arrayOf("Share Local File", "Download Again", "Delete From Device")
-        } else {
-            arrayOf("Download File", "Delete From Device")
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Device File ID: ${item.fileId}")
-            .setItems(actions) { _, which ->
-                if (localFile != null) {
-                    when (which) {
-                        0 -> shareLocalFile(localFile)
-                        1 -> downloadFile(item)
-                        2 -> DHBleSdk.deleteRecordFile(item.fileId, recordDeleteCallback)
-                    }
-                } else {
-                    when (which) {
-                        0 -> downloadFile(item)
-                        1 -> DHBleSdk.deleteRecordFile(item.fileId, recordDeleteCallback)
-                    }
-                }
-            }
-            .show()
+        localFiles.addAll(recordingDir().listFiles { f -> f.isFile && f.extension == "bin" }
+            ?.sortedByDescending { it.lastModified() }.orEmpty())
+        val prefs = getSharedPreferences("recording-duration", MODE_PRIVATE)
+        adapter.clear()
+        adapter.addAll(localFiles.map { f ->
+            val duration = prefs.getLong(f.name, f.length() / 2000)
+            "${deviceTimeText(f.lastModified() / 1000)}　${duration}s　${fileSizeText(f.length())}\n${f.name}"
+        })
     }
 
     private fun showLocalFileActions(file: File) {
         AlertDialog.Builder(this)
             .setTitle(file.name)
-            .setItems(arrayOf("Play File", "Share File", "Delete Local File")) { _, which ->
+            .setItems(if (protectedId != null && file.name.substringBefore("_").toLongOrNull() == protectedId) arrayOf("播放原声", "分享原始文件") else arrayOf("播放原声", "分享原始文件", "删除")) { _, which ->
                 when (which) {
                     0 -> playLocalFile(file)
                     1 -> shareLocalFile(file)
@@ -389,48 +376,8 @@ class RecordingActivity : AppCompatActivity() {
         })
     }
 
-    private fun downloadFile(item: RecordFileItemBean) {
-        downloadingFile = item
-        binding.transferProgress.progress = 0
-        binding.transferStatus.text = "Transfer: starting ID=${item.fileId}"
-        DHBleSdk.transferRecordFile(item.fileId, recordTransferCallback)
-    }
-
-    private fun saveRecordFile(data: RecordFileTransferBean): String? {
-        val bytes = data.fileData ?: ByteArray(0)
-        val opusBytes = runCatching {
-            OpusBinConverter.convert(bytes)
-        }.onFailure {
-            Log.e("RWSDK", "Convert record file to opus failed", it)
-            binding.transferStatus.text = "Transfer: convert failed ${it.message}"
-            toast("Convert opus failed")
-        }.getOrNull() ?: return null
-        val item = downloadingFile
-        val dir = recordingDir()
-        if (!dir.exists()) {
-            dir.mkdirs()
-        }
-        val duration = item?.duration ?: data.duration
-        // 文件名使用录音时间戳(SDK已转Unix秒); 设备未提供时回退传输完成时刻。
-        val recordTimestamp = data.timestamp.takeIf { it > 0 }
-            ?: data.completedAt.takeIf { it > 0 }
-            ?: System.currentTimeMillis() / 1000L
-        val file = File(dir, "${data.fileId}_${duration}_${recordTimestamp}.opus")
-        file.writeBytes(opusBytes)
-        data.filePath = file.absolutePath
-        binding.transferStatus.text = "Transfer: saved ${file.absolutePath}"
-        Log.e("RWSDK", "Record file saved ${file.absolutePath} rawSize=${bytes.size} opusSize=${opusBytes.size} recordTimestamp=$recordTimestamp")
-        refreshFileList()
-        toast("Saved: ${file.name}")
-        return file.absolutePath
-    }
-
     private fun recordingDir(): File {
         return File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "Recording")
-    }
-
-    private fun findLocalFile(fileId: Long): File? {
-        return localFiles.firstOrNull { it.name.startsWith("${fileId}_") }
     }
 
     private fun deviceTimeText(timestamp: Long): String {
@@ -439,10 +386,6 @@ class RecordingActivity : AppCompatActivity() {
         }
         val unixTime = timestamp // SDK 已统一返回 Unix 秒时间戳。
         return SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(unixTime * 1000))
-    }
-
-    private fun localTimeText(file: File): String {
-        return SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(file.lastModified()))
     }
 
     private fun fileSizeText(size: Long): String {
@@ -459,24 +402,21 @@ class RecordingActivity : AppCompatActivity() {
 
     private fun shareLocalFile(file: File) {
         val intent = Intent(Intent.ACTION_SEND).apply {
-            type = opusMimeType()
+            type = "application/octet-stream"
             putExtra(Intent.EXTRA_STREAM, fileUri(file))
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         startActivity(Intent.createChooser(intent, "Share File"))
     }
 
-    private fun opusMimeType(): String {
-        return "audio/ogg"
-    }
-
     private fun confirmDeleteLocalFile(file: File) {
         AlertDialog.Builder(this)
-            .setTitle("Delete Local File")
-            .setMessage(file.name)
+            .setMessage("是否删除？")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Delete") { _, _ ->
+                if (protectedId != null && file.name.substringBefore("_").toLongOrNull() == protectedId) return@setPositiveButton
                 if (file.delete()) {
+                    getSharedPreferences("recording-duration", MODE_PRIVATE).edit().remove(file.name).apply()
                     refreshFileList()
                     toast("Deleted: ${file.name}")
                 } else {
@@ -491,7 +431,22 @@ class RecordingActivity : AppCompatActivity() {
             .setTitle("Confirm")
             .setMessage("Format will delete all recording files")
             .setNegativeButton("Cancel", null)
-            .setPositiveButton("Format") { _, _ -> DHBleSdk.formatRecordStorage(recordFormatCallback) }
+            .setPositiveButton("Format") { _, _ ->
+                if (run != null || formatting) return@setPositiveButton
+                formatting = true
+                render()
+                DHBleSdk.formatRecordStorage(object : RecordFormatCallback {
+                    override fun onSuccess() = done(null)
+                    override fun onResult(data: Int) = done(if (data == 0) null else data)
+                    override fun onFail(errorCode: Int) = done(errorCode)
+                    private fun done(error: Int?) = runOnUiThread {
+                        formatting = false
+                        if (!visible) return@runOnUiThread
+                        if (error != null) toast("格式化失败 ($error)")
+                        queryRecordStatus(); refreshFirst()
+                    }
+                })
+            }
             .show()
     }
 
@@ -501,91 +456,4 @@ class RecordingActivity : AppCompatActivity() {
         }
     }
 
-    private inner class RecordingAdapter : BaseAdapter() {
-        override fun getCount(): Int = rows.size
-
-        override fun getItem(position: Int): Any = rows[position]
-
-        override fun getItemId(position: Int): Long = position.toLong()
-
-        override fun isEnabled(position: Int): Boolean {
-            return rows.getOrNull(position) is RecordingRow.DeviceFile ||
-                rows.getOrNull(position) is RecordingRow.LocalFile
-        }
-
-        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-            val row = rows[position]
-            return when (row) {
-                is RecordingRow.Header -> headerView(convertView, row.title)
-                is RecordingRow.DeviceFile -> twoLineView(
-                    convertView,
-                    "ID:${row.item.fileId}  ${deviceTimeText(row.item.timestamp)}",
-                    "Device  ${fileSizeText(row.item.fileSize)}  Duration:${row.item.duration}s"
-                )
-                is RecordingRow.LocalFile -> twoLineView(
-                    convertView,
-                    row.file.name,
-                    "Local  ${fileSizeText(row.file.length())}  ${localTimeText(row.file)}"
-                )
-                is RecordingRow.Empty -> emptyView(convertView, row.text)
-            }
-        }
-
-        private fun headerView(convertView: View?, title: String): View {
-            val textView = (convertView as? TextView) ?: TextView(this@RecordingActivity).apply {
-                setPadding(32, 22, 32, 10)
-                textSize = 14f
-            }
-            textView.alpha = 1f
-            textView.setTypeface(textView.typeface, Typeface.BOLD)
-            textView.text = title
-            return textView
-        }
-
-        private fun emptyView(convertView: View?, text: String): View {
-            val textView = (convertView as? TextView) ?: TextView(this@RecordingActivity).apply {
-                setPadding(32, 20, 32, 20)
-                textSize = 14f
-            }
-            textView.alpha = 0.55f
-            textView.setTypeface(textView.typeface, Typeface.NORMAL)
-            textView.text = text
-            return textView
-        }
-
-        private fun twoLineView(convertView: View?, title: String, subtitle: String): View {
-            val holder: RowHolder
-            val view: LinearLayout
-            if (convertView is LinearLayout && convertView.tag is RowHolder) {
-                view = convertView
-                holder = convertView.tag as RowHolder
-            } else {
-                view = LinearLayout(this@RecordingActivity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(32, 18, 32, 18)
-                }
-                holder = RowHolder(
-                    TextView(this@RecordingActivity).apply {
-                        textSize = 15f
-                        setTypeface(typeface, Typeface.BOLD)
-                    },
-                    TextView(this@RecordingActivity).apply {
-                        textSize = 13f
-                        alpha = 0.7f
-                    }
-                )
-                view.addView(holder.title)
-                view.addView(holder.subtitle)
-                view.tag = holder
-            }
-            holder.title.text = title
-            holder.subtitle.text = subtitle
-            return view
-        }
-    }
-
-    private data class RowHolder(
-        val title: TextView,
-        val subtitle: TextView
-    )
 }

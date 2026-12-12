@@ -9,20 +9,19 @@ RWFit Android BLE SDK — Bluetooth communication SDK for smart ring/band device
 - [中文文档](doc/blesdkandroid_zh.md)
 - [English Documentation](doc/blesdkandroid_en.md)
 
-## SDK 版本选择 / SDK Variants
+## SDK 接入 / Integration
 
-两种版本的常规蓝牙及数据接口一致，区别在于是否支持 Nordic OTA。请在 [Releases](https://github.com/RWFitSDK/RW_Android_SDK/releases) 查看发布版本，AAR 文件也可从 [libs](libs/) 下载。**请选择一个 RW SDK AAR，不要同时引入多个版本。**
+[下载 AAR / Download AAR](libs/blesdk-rwfit-release_v2_261212.aar) · `RW_SDK_V2_20261212`
 
-Both variants share the same standard Bluetooth and data APIs; the nordic variant also supports Nordic OTA. See [Releases](https://github.com/RWFitSDK/RW_Android_SDK/releases) for published versions, or download AAR files from [libs](libs/). **Include only one RW SDK AAR.**
+将 AAR 复制到 `app/libs/`，在应用模块的 `build.gradle` 中添加以下依赖。OTA 升级无需额外依赖。
 
-| 版本 / Variant | AAR 文件名 / Filename | OTA 支持 / Support |
-| --- | --- | --- |
-| basic | `blesdk-rwfit-release_v2_261130.aar` | RW OTA |
-| nordic | `blesdk-rwfit-nordic-release_v2_261130.aar` | RW OTA + Nordic OTA |
+Copy the AAR to `app/libs/` and add the following dependency to your app module’s `build.gradle`. OTA updates require no additional dependencies.
 
-不需要 Nordic OTA 时，选择 basic 即可。Demo 使用 nordic 版本。各版本所需依赖和编译环境，请参考[中文文档](doc/blesdkandroid_zh.md)「快速开始 → 第2步」。
-
-Choose basic if you do not need Nordic OTA. The Demo uses nordic. For dependencies and build requirements, see **Quick Start → Step 2** in the [English documentation](doc/blesdkandroid_en.md).
+```groovy
+dependencies {
+    implementation files('libs/blesdk-rwfit-release_v2_261212.aar')
+}
+```
 
 ## Demo 展示 / Demo Preview
 

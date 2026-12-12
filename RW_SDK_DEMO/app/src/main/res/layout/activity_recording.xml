@@ -62,14 +62,19 @@
         android:text="@string/recording_realtime_waiting"
         android:textAppearance="@style/TextAppearance.AppCompat.Body2" />
 
-    <Button
-        android:id="@+id/load_file_list"
+    <TextView
+        android:id="@+id/first_recording"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginLeft="16dp"
-        android:layout_marginTop="10dp"
-        android:layout_marginRight="16dp"
-        android:text="Load File List" />
+        android:paddingLeft="16dp" />
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal">
+        <Button android:id="@+id/refresh_recording" android:layout_width="0dp"
+            android:layout_weight="1" android:layout_height="wrap_content" android:text="刷新" />
+        <Button android:id="@+id/download_recording" android:layout_width="0dp"
+            android:layout_weight="1" android:layout_height="wrap_content" android:text="下载文件" />
+    </LinearLayout>
 
     <TextView
         android:id="@+id/transfer_status"
@@ -92,6 +97,8 @@
         android:max="100"
         android:progress="0" />
 
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:padding="8dp" android:text="本地录音" />
     <ListView
         android:id="@+id/file_list"
         android:layout_width="match_parent"

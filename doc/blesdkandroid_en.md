@@ -34,33 +34,17 @@ This document is only applicable to RW's Bluetooth devices.
 
 To use the RW BLE SDK for Android in your development project, you need to install Android Studio.
 
-**Step 2: Add the SDK and its dependencies.**
+**Step 2: Add the SDK.**
 
-Choose exactly one of the two RW SDK AAR variants. Choose the nordic variant only if you need Nordic OTA support. Otherwise, choose basic:
-
-| Variant | Scenario | Additional dependency |
-| ------- | -------- | --------------------- |
-| basic | No Nordic OTA | None |
-| nordic | Requires Nordic OTA updates | mcumgr-ble:3.3.1 |
-
-Copy the selected RW SDK AAR into `app/libs/`. Add only the matching dependency block below to `dependencies { ... }` in `app/build.gradle` (Groovy). Replace the example filenames with the names of your downloaded files:
-
-**basic:**
+Copy the SDK AAR to `app/libs/` and add the following line to the `dependencies { ... }` block in `app/build.gradle` (Groovy). Use the actual filename of the AAR you received.
 
 ```groovy
-implementation files('libs/blesdk-rwfit-release_v2_261008.aar')
-```
-
-**nordic:**
-
-```groovy
-implementation files('libs/blesdk-rwfit-nordic-release_v2_261008.aar')
-implementation 'no.nordicsemi.android:mcumgr-ble:3.3.1'
+implementation files('libs/blesdk-rwfit-release_v2_261212.aar')
 ```
 
 > [!NOTE]
 >
-> Build requirements: basic requires `compileSdk` 34 or higher; nordic requires `compileSdk` 37 or higher. A verified reference configuration for nordic is AGP 9.1.1 / Gradle 9.3.1 / Kotlin 2.4.20 / compileSdk 37. The minimum supported Android version remains Android 7.0 (API 24).
+> Use `compileSdk` 34 or higher. The minimum supported Android version is Android 7.0 (API 24).
 
 
 **Step 3: You need to enable Bluetooth on your phone and grant Bluetooth and location permissions.**
@@ -116,6 +100,8 @@ If the AAR is repackaged in a way that discards its consumer rules, add the foll
 -keep class com.example.blesdk.blering.DevicePushType { *; }
 
 -keep class com.example.blesdk.utils.** { *; }
+-keep class com.example.blesdk.internal.mcumgr.response.** { *; }
+-keep class com.example.blesdk.internal.jackson.** { *; }
 ```
 
 
@@ -2540,11 +2526,6 @@ Method Description:
 
 `fun ringOtaWithFileData(filePath: String, callback: OnFileTransferCallback)`
 
-> [!TIP]
-> **Firmware file:** For Nordic devices, pass the ZIP firmware package path without extracting it. For other platforms, pass the corresponding firmware file path.
->
-> **AAR selection:** Choose `nordic` for Nordic OTA; otherwise, choose `basic`. For dependency configuration, see “Step 2: Add the SDK and its dependencies.”
-
 Parameter Description:
 
 | Parameter | Type                   | Description        |
@@ -3432,6 +3413,10 @@ DHBleSdk.getPpgSampleRate(object : PpgSampleRateCallback {
 
 ## SDK Revision History
 
+**V2.0.0_20261212** (2026.12.12)
+
+- Simplified OTA integration: a single AAR now supports OTA updates without additional dependencies.
+
 **V2.0.0_20261130** (2026.11.30)
 
 - Added RRI collection and history retrieval on devices with `isSupportSensorRawRRI`. RRI values in `rriDataList` are in milliseconds.
@@ -3474,7 +3459,7 @@ DHBleSdk.getPpgSampleRate(object : PpgSampleRateCallback {
 **V2.0.0_20261008** (2026.10.08)
 
 - Added charging status to scan results via `BleDevice.getBatteryStatus()` (3.1.1).
-- Updated the integration guide: Step 2 now describes selecting one of the two AAR variants (basic / nordic) and their dependencies.
+- Updated the SDK integration and dependency instructions (Step 2).
 
 **V2.0.0_20260930** (2026.09.30)
 

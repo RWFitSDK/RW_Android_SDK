@@ -31,33 +31,17 @@
 
 要想使用 RW BLE SDK for Android 开发项目，您需要安装Android Studio.
 
-**第2步: 手动部署添加依赖库**
+**第2步: 添加 SDK**
 
-两种 SDK AAR 只能选择一个, 不要同时引入. 需要使用 Nordic OTA 升级功能时选择对应版本, 不需要时可选 basic:
-
-| 版本 | 适用场景 | 额外依赖 |
-| ---- | -------- | -------- |
-| basic | 不使用 Nordic OTA | 无 |
-| nordic | 需要 Nordic 平台 OTA 升级 | mcumgr-ble:3.3.1 |
-
-将所选 RW SDK AAR 文件复制到应用模块的 `app/libs/` 目录, 并在 `app/build.gradle`（Groovy）的 `dependencies { ... }` 中仅添加所选版本对应的一组依赖; 文件名以实际下载版本为准:
-
-**basic:**
+将 SDK 的 AAR 文件复制到 `app/libs/` 目录，在 `app/build.gradle`（Groovy）的 `dependencies { ... }` 中添加以下依赖。AAR 文件名以实际提供的为准。
 
 ```groovy
-implementation files('libs/blesdk-rwfit-release_v2_261008.aar')
-```
-
-**nordic:**
-
-```groovy
-implementation files('libs/blesdk-rwfit-nordic-release_v2_261008.aar')
-implementation 'no.nordicsemi.android:mcumgr-ble:3.3.1'
+implementation files('libs/blesdk-rwfit-release_v2_261212.aar')
 ```
 
 > [!NOTE]
 >
-> 编译环境要求: basic 需 compileSdk 34 及以上; nordic 需 compileSdk 37 及以上, 已验证的参考配置为 AGP 9.1.1 / Gradle 9.3.1 / Kotlin 2.4.20 / compileSdk 37. 最低运行系统要求不变, 为 Android 7.0(API 24)及以上.
+> 编译环境要求：compileSdk 34 及以上；最低运行系统为 Android 7.0（API 24）及以上。
 
 
 
@@ -114,6 +98,8 @@ Release AAR 已对 SDK 内部实现进行混淆，并已内置用于保留公开
 -keep class com.example.blesdk.blering.DevicePushType { *; }
 
 -keep class com.example.blesdk.utils.** { *; }
+-keep class com.example.blesdk.internal.mcumgr.response.** { *; }
+-keep class com.example.blesdk.internal.jackson.** { *; }
 ```
 
 
@@ -2564,11 +2550,6 @@ OTA流程只需关注 `data` 中的以下字段，其他字段可以忽略：
 
 `fun ringOtaWithFileData(filePath: String, callback: OnFileTransferCallback)`
 
-> [!TIP]
-> **固件文件：** Nordic 平台请传入 ZIP 固件包路径，无需自行解压；其它平台请传入对应的固件文件路径。
->
-> **AAR 选择：** 需要 Nordic OTA 时选择 `nordic`，其它情况选择 `basic`。依赖配置参见“第2步：手动部署添加依赖库”。
-
 参数说明:
 
 | 参数     | 类型                   | 说明         |
@@ -3471,6 +3452,10 @@ DHBleSdk.getPpgSampleRate(object : PpgSampleRateCallback {
 
 ## SDK修订记录
 
+**v2.0.0_20261212** (2026.12.12)
+
+- 简化 OTA 升级接入，统一使用一个 AAR，无需额外添加升级依赖。
+
 **v2.0.0_20261130** (2026.11.30)
 
 - 新增 RRI 采集与历史读取，功能属性为 `isSupportSensorRawRRI`；`rriDataList` 中的 RRI 值以毫秒为单位。
@@ -3513,7 +3498,7 @@ DHBleSdk.getPpgSampleRate(object : PpgSampleRateCallback {
 **v2.0.0_20261008** (2026.10.08)
 
 - 添加扫描结果充电状态 `BleDevice.getBatteryStatus()`(3.1.1)
-- 集成说明改为 basic / nordic 两个 AAR 版本的选型与依赖说明(第2步)
+- 更新 SDK 集成与依赖说明（第2步）
 
 **v2.0.0_20260930** (2026.09.30)
 
