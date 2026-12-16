@@ -39,7 +39,7 @@ To use the RW BLE SDK for Android in your development project, you need to insta
 Copy the SDK AAR to `app/libs/` and add the following line to the `dependencies { ... }` block in `app/build.gradle` (Groovy). Use the actual filename of the AAR you received.
 
 ```groovy
-implementation files('libs/blesdk-rwfit-release_v2_261212.aar')
+implementation files('libs/blesdk-rwfit-release_v2_261215.aar')
 ```
 
 > [!NOTE]
@@ -3412,6 +3412,10 @@ DHBleSdk.getPpgSampleRate(object : PpgSampleRateCallback {
 ```
 
 ## SDK Revision History
+
+**V2.0.0_20261215** (2026.12.15)
+
+- Added support for new device models.
 
 **V2.0.0_20261212** (2026.12.12)
 

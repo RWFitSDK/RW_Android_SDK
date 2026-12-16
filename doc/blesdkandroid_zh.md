@@ -36,7 +36,7 @@
 将 SDK 的 AAR 文件复制到 `app/libs/` 目录，在 `app/build.gradle`（Groovy）的 `dependencies { ... }` 中添加以下依赖。AAR 文件名以实际提供的为准。
 
 ```groovy
-implementation files('libs/blesdk-rwfit-release_v2_261212.aar')
+implementation files('libs/blesdk-rwfit-release_v2_261215.aar')
 ```
 
 > [!NOTE]
@@ -3451,6 +3451,10 @@ DHBleSdk.getPpgSampleRate(object : PpgSampleRateCallback {
 ```
 
 ## SDK修订记录
+
+**v2.0.0_20261215** (2026.12.15)
+
+- 兼容新型号产品。
 
 **v2.0.0_20261212** (2026.12.12)
 

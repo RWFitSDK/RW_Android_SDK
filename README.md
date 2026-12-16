@@ -11,7 +11,7 @@ RWFit Android BLE SDK — Bluetooth communication SDK for smart ring/band device
 
 ## SDK 接入 / Integration
 
-[下载 AAR / Download AAR](libs/blesdk-rwfit-release_v2_261212.aar) · `RW_SDK_V2_20261212`
+[下载 AAR / Download AAR](libs/blesdk-rwfit-release_v2_261215.aar) · `RW_SDK_V2_20261215`
 
 将 AAR 复制到 `app/libs/`，在应用模块的 `build.gradle` 中添加以下依赖。OTA 升级无需额外依赖。
 
@@ -19,7 +19,7 @@ Copy the AAR to `app/libs/` and add the following dependency to your app module�
 
 ```groovy
 dependencies {
-    implementation files('libs/blesdk-rwfit-release_v2_261212.aar')
+    implementation files('libs/blesdk-rwfit-release_v2_261215.aar')
 }
 ```
 
